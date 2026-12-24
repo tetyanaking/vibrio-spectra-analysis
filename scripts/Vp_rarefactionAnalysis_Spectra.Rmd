@@ -1,0 +1,102 @@
+---
+title: "Rarefaction Analysis"
+author: "Tetyana King, Michael G LaMontagne"
+date: "2025-08-01"
+output: html_document
+params:
+  data_dir: "../data"
+  results_dir: "../results"
+---
+
+## Load packages
+```{r}
+dir.create(params$results_dir, showWarnings = FALSE, recursive = TRUE)
+library("MALDIquant")
+library("MALDIquantForeign")
+library("pvclust")
+library(philentropy)
+library(ggplot2)
+library(iNEXT)
+library(RWeka)
+library(coop)
+
+packageVersion("MALDIquant")
+packageVersion("MALDIquantForeign")
+packageVersion("pvclust")
+packageVersion("philentropy")
+packageVersion("iNEXT")
+packageVersion("ggplot2")
+packageVersion("RWeka")
+
+sessionInfo()
+```
+
+## Import Bruker scores and IDs
+```{r}
+FMsort <- read.csv(file.path(params$results_dir, "FMsort_250707Vp.csv"))
+brukerID <- FMsort
+SNRbruker <- cbind(FMsort, brukerID)
+# add number of reps for each species
+fact = interaction(SNRbruker[, (c("MTU"))])
+SNRbruker$count = table(fact)[fact]
+head(SNRbruker)
+write.csv(as.matrix(SNRbruker), "snrBruker_250707Vp.csv")
+```
+
+## Plot SNR vs BrukerScore
+```{r}
+plot.default(SNRbruker$SNR, SNRbruker$BrukerScore, xlab = "SNR", ylab = "BrukerScore")
+```
+
+## Table the number of MTUs
+```{r}
+mtu <- with(SNRbruker, table(MTU))
+mtu <- as.data.frame(mtu[-c(1)])
+mtu <- mtu$Freq
+length(mtu)
+head(mtu)
+```
+
+## Run rarefaction analysis
+```{r}
+out <- iNEXT(mtu, q=0, datatype="abundance")
+# plot collectors curve
+m <- ggiNEXT(out, type=1)
+m
+#write.csv(as.list(m$data), "mData_250707Vp.csv")
+```
+
+## Plot coverage
+```{r}
+c <- ggiNEXT(out, type=2)
+c
+#write.csv(as.list(c$data), "cData_250707Vp.csv")
+```
+
+## Modify the plot
+```{r}
+# Upload an existing plot
+c <- ggiNEXT(out, type = 2)
+
+# Modify the plot
+cMod <- c + 
+  theme_minimal(base_size = 14) +
+  theme(
+    panel.grid = element_blank(),
+    panel.background = element_blank(),
+    axis.line = element_line(color = "grey", linewidth = 0.3),
+    plot.title = element_text(hjust = 0.5),
+    legend.position = "none"
+  ) +
+  labs(
+    x = "Number of isolates",
+    y = "Sample coverage"
+  ) +
+  scale_color_manual(values = c("Assemblage1" = "navy")) +
+  scale_fill_manual(values = c("Assemblage1" = "navy"))
+
+# Save 
+ggsave(file.path(params$results_dir, "RA_completenessCurve_Spectra.svg"),
+       plot = cMod, width = 10, height = 6)
+```
+

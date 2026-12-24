@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use these scripts, please cite them as below and cite the associated paper."
+title: "vibrio-spectra-analysis: MALDI-TOF analysis workflows"
+abstract: >-
+  R Markdown workflows for MALDI-TOF mass spectra analysis and MALDI-TOF
+  taxonomic unit (MTU) dereplication of bacterial isolates, developed for
+  Vibrio parahaemolyticus isolates from oysters. v1.0.0 freezes the scripts
+  as used for the published and resubmitted analyses.
+type: software
+authors:
+  - family-names: King
+    given-names: Tetyana
+  - family-names: LaMontagne
+    given-names: Michael G.
+version: 1.0.0
+date-released: 2026-12-23
+license: MIT
+repository-code: "https://github.com/tetyanaking/vibrio-spectra-analysis"
+keywords:
+  - MALDI-TOF
+  - MTU
+  - dereplication
+  - Vibrio parahaemolyticus
+  - mass spectrometry
+references:
+  - type: article
+    title: "Resolution of MALDI-TOF MS compared to whole genome sequencing for the identification of Vibrio parahaemolyticus strains isolated from oysters"
+    authors:
+      - family-names: King
+        given-names: Tetyana
+    journal: "Archives of Microbiology"
+    year: 2026
+    doi: "10.1007/s00203-026-05142-8"

@@ -1,0 +1,89 @@
+---
+title: "Rarefaction Analysis of COG"
+author: "Tetyana King, Michael G LaMontagne"
+date: "2025-07-25"
+output: html_document
+params:
+  data_dir: "../data"
+  results_dir: "../results"
+---
+
+## Setup
+```{r setup, include=FALSE}
+dir.create(params$results_dir, showWarnings = FALSE, recursive = TRUE)
+library(vegan)
+library(tidyverse)
+library(ggplot2)
+library(dplyr)
+```
+
+
+## Create dataframe
+```{r}
+df <- read.csv(file.path(params$data_dir, "gene_presence_absence.csv"), check.names = FALSE)
+binary_matrix <- as.data.frame(df[, 15:ncol(df)] != "")
+binary_matrix <- binary_matrix * 1  # Convertion of TRUE/FALSE to 1/0
+ncol(binary_matrix)
+```
+
+## Calculate unique COG using random sampling
+```{r}
+set.seed(42) #for reproducibility
+
+n_reps <- 10
+max_isolates <- ncol(binary_matrix)
+res <- data.frame()
+
+for (i in 1:max_isolates) {
+  for (j in 1:n_reps) {
+    sampled_isolates <- sample(colnames(binary_matrix), i, replace = TRUE)
+    cog_presence <- rowSums(binary_matrix[, sampled_isolates, drop = FALSE]) > 0
+    res <- rbind(res, data.frame(isolates_sampled = i, unique_cogs = sum(cog_presence)))
+  }
+}
+```
+
+## Create the plot
+```{r}
+# Create
+p <- ggplot(res, aes(x = isolates_sampled, y = unique_cogs)) +
+  geom_point(size = 1.2, alpha = 0.6, color = "navy") +
+  xlab("Isolates") +
+  ylab("Unique COGs") +
+  ggtitle("Rarefaction Analysis of Clusters of Orthologous Genes") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5), 
+        panel.grid = element_blank(),
+        axis.line = element_line(color = "grey", linewidth = 0.3)
+        )
+
+# Save
+ggsave(file.path(params$results_dir, "Rarefaction_COGs_noGrid1.svg"), plot = p, width = 10, height = 6)
+```
+
+
+## Calculate the mean and add a trendline
+```{r}
+# Calculate the mean for each sample size
+res_mean <- res %>%
+  group_by(isolates_sampled) %>%
+  summarize(mean_cogs = mean(unique_cogs), .groups = "drop")
+
+# Plot mean line and smoothed trend
+p2 <- ggplot(res, aes(x = isolates_sampled, y = unique_cogs)) +
+  geom_jitter(alpha = 0.2, size = 0.5, color = "blue", width = 0.3, height = 0) +
+  #geom_line(data = res_mean, aes(y = mean_cogs), color = "orange", size = 1.2) +
+  geom_smooth(data = res_mean, aes(y = mean_cogs), method = "loess", color = "orange", se = FALSE, size = 0.7) +
+  labs(
+    title = "Rarefaction Analysis of Cluster of Ortholog Groups",
+    x = "Isolates Sampled",
+    y = "Unique COGs"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(plot.title = element_text(hjust = 0.5),
+        panel.grid = element_blank(),
+        axis.line = element_line(color = "grey", linewidth = 0.3))
+
+ggsave(file.path(params$results_dir, "Rarefaction_COGs_10_mean1.svg"), plot = p2, width = 10, height = 6)
+```
+

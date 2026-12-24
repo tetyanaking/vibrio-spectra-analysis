@@ -1,0 +1,8 @@
+results/
+*.html
+*.svg
+.Rhistory
+.RData
+.Rproj.user/
+data/*
+!data/README.md

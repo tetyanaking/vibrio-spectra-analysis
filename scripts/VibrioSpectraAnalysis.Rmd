@@ -1,0 +1,1235 @@
+
+---
+title: "Mass Spectra Analysis of V.parahaemolyticus Collected from Oysters"
+author: "Tetyana King and Michael G. LaMontagne"
+date: "07/07/2025"
+output:
+  html_document: default
+  pdf_document: default
+editor_options:
+  chunk_output_type: inline
+params:
+  data_dir: "../data"
+  results_dir: "../results"
+---
+
+## Load packages
+```{r}
+dir.create(params$results_dir, showWarnings = FALSE, recursive = TRUE)
+library("MALDIquant")
+library("MALDIquantForeign")
+library("pvclust")
+library(philentropy)
+library(ggplot2)
+library(iNEXT)
+library(RWeka)
+library(coop)
+
+packageVersion("MALDIquant")
+packageVersion("MALDIquantForeign")
+packageVersion("pvclust")
+packageVersion("philentropy")
+packageVersion("iNEXT")
+packageVersion("ggplot2")
+packageVersion("RWeka")
+
+sessionInfo()
+```
+
+## Collect raw spectra
+```{r}
+runDirectory <- params$data_dir
+spectraOld <- import(file.path(runDirectory,"brukerflex"),verbose=FALSE)
+head(list.files(file.path(runDirectory,"brukerflex")))
+```
+
+## Trim, transform, and save raw spectra
+```{r}
+# set range to trim outside of 
+range = c(1900, 12000)
+# trim beginning and ending
+spectraOld <- MALDIquant::trim(spectraOld, range=range)
+# transform
+spectraOld <- transformIntensity(spectraOld, method="sqrt")
+# check spectra
+tail(spectraOld)
+saveRDS(spectraOld, "250707spectraVpRaw.rds")
+```
+
+## Import raw spectra
+```{r}
+spectraRaw <- readRDS("250707spectraVpRaw.rds")
+length(spectraRaw)
+```
+
+## Create reference peaks
+```{r}
+rR <- createMassPeaks(mass=c(2833, 4362, 5095, 5379, 5392, 5396, 6254,
+                             6268, 6278, 6291, 6314, 6328, 6353, 6410, 7272, 9533, 9552),
+                      intensity=rep(1, 17))
+rR
+```
+
+## Run pre-alignment loop to align by BTS
+```{r warning = FALSE, message= FALSE}
+# create variables and an empty matrix 
+y <- c(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+Draw <- matrix(y, nrow=13, ncol=1)
+rownames(Draw) <- c("hwSmth", "rmvbI", "hwAlgn", "snrAlgn", "tolAlgn", "hwDtct", "snrDtct", "peaks", "Cor12", "RichE", "K12", "Pass", "MaxRep")
+# reset counts
+try <- c(0)
+Pass <- c(0)
+M12 <- c(0)
+# align test spectra against reference spectra
+set.seed(42) #added for reproducibility
+repeat{
+  hwSmth <- 10*(sample(3:7, 1)) #decrease the hwsize from (5:10,1)
+  rmvbI <- 25*(sample(2:4, 1))
+  hwA <-  10*(sample(4:9, 1))
+  snrA <-  (sample(22:30, 1))/10
+  tolA <- (sample(20:30, 1))/1000
+  hwD <- 10*(sample(5:10, 1))
+  snrD <- (sample(40:90, 1))/10
+  ##---align spectra 
+  spectra <- smoothIntensity(spectraRaw, method="SavitzkyGolay", halfWindowSize=hwSmth)
+  spectra <- removeBaseline(spectra, method="SNIP",iterations=rmvbI)
+  spectraT <- calibrateIntensity(spectra, method="TIC")
+  spectra <- try(alignSpectra 
+                 (spectraT, halfWindowSize=hwA, SNR=snrA, reference = rR, 
+                   tolerance=tolA, warpingMethod="lowess"), silent = FALSE)
+if ('try-error' %in% class(spectra)) next
+  ##---collect metadata
+  LB  <- length(spectra)
+  metaData(spectra[[LB]])$sampleName
+  spots <- sapply(spectra, function(x)metaData(x)$spot)
+  species <- sapply(spectra, function(x)metaData(x)$sampleName)
+  avgSpectra <-
+    averageMassSpectra((spectra), labels=paste0(species))
+  ##---detect peaks
+  try(peaks <- detectPeaks(avgSpectra, SNR=snrD, halfWindowSize=hwD), silent = FALSE)
+  if ('try-error' %in% class(avgSpectra)) next
+  ##---export peaks
+  peaks <- binPeaks(peaks)
+  spots <- sapply(avgSpectra, function(x)metaData(x)$spot)
+  species <- sapply(avgSpectra, function(x)metaData(x)$sampleName)
+  species <- factor(species)
+  n <- length(avgSpectra) 
+  featureMatrix <- intensityMatrix(peaks, avgSpectra)
+  rownames(featureMatrix) <- paste(species)
+  peaksNew <- intensityMatrix(peaks)
+  rownames(peaksNew) <- paste(species)
+  ##--write matrix
+  FMtrnsp <- t(featureMatrix)
+  nrow(FMtrnsp)
+  # calculate similarity matrix
+  x <- cor(FMtrnsp)
+  rownames(x) <- paste(species)
+  # calcualte cos simmilarity
+  simCos <- coop::cosine(FMtrnsp)
+  rownames(simCos) <- paste(species)
+  write.csv(simCos, "simCos250707Vp.csv")
+  ## extract correlations within BTS and 
+  Cor12 <- simCos[1,2]
+  ## count pass
+  Pass <- Pass + 1
+  ## calculate Jaccard coefficients
+  N <- intensityMatrix(peaks)
+  rownames(N) <- paste(species)
+  N[N>0] <- 1
+  N[is.na(N)] <- 0
+  k <- distance((N), method = "jaccard")
+  Rich <- ncol(N)
+  richE <- sum(N[1,])
+  # calculate BTS match
+  K12 <- 1 - k[1,2]
+  ## name each data value
+  SNRalgn <- c(hwSmth, rmvbI, hwA, snrA, tolA, hwD, snrD, Rich, Cor12, richE, K12, Pass, M12)
+  names(SNRalgn) <- c("hwSmth", "rmvbI", "hwAlgn", "snrAlgn", "tolAlgn", "hwDtct", "snrDtct", "peaks", "Cor12", "RichE", "K12", "Pass", "MaxRep")
+  B = matrix(SNRalgn, nrow=13, ncol=1) 
+  Draw <- cbind(B, Draw)
+  saveRDS(Draw, "Draw250707Vp.rds")
+  M12 <- max(Draw[11,])
+# set tries to 20 for markdown 
+  if (Pass > 200) {break}
+} # end of align loop
+plot.default(Draw[12,], Draw[13,], xlab = "Number of iterations", ylab = "Jaccard Similarity")
+```
+
+## Import larger optimization run and plot jaccard similarity for BTS vs. trials
+```{r}
+Draw <- readRDS("Draw250707Vp.rds")
+DFraw <- as.data.frame(t(Draw))
+DFraw <- DFraw[ which(DFraw$K12 > 0.2),]
+plot.default(DFraw$peaks, DFraw$K12, xlab = "Number of peaks", ylab = "Jaccard similarity")
+```
+
+## Select optimized parameters
+```{r}
+DF <- DFraw[ which(DFraw$peaks > 100),]
+DF <- DF[order(-DF$K12, -DF$peaks),]
+dim(DF)
+hwSmth <- DF$hwSmth[1]
+rmvbI <- DF$rmvbI[1]
+hwA <-  DF$hwA[1]
+snrA <-  DF$snrA[1]
+tolA <- DF$tolA[1]
+hwD <- DF$hwD[1]
+snrD <- DF$snrD[1]
+hwSmth
+rmvbI
+hwA
+snrA
+tolA
+hwD
+snrD
+```
+
+```{r}
+saveRDS(DF, file = "filteredOptimizedParameters_250707Vp.rds")
+write.csv(DF, file = "filteredOptimizedParameters_250707Vp.csv")
+```
+
+## Generate feature matrix with optimized parameters
+```{r}
+## align spectra
+spectra <- smoothIntensity(spectraRaw, method="SavitzkyGolay", halfWindowSize=hwSmth)
+spectra <- removeBaseline(spectra, method="SNIP",iterations=rmvbI)
+spectraT <- calibrateIntensity(spectra, method="TIC")
+spectra <- (alignSpectra (spectraT, halfWindowSize=hwA, SNR=snrA, reference = rR, tolerance=tolA, warpingMethod="lowess"))
+
+## collect metadata
+spots <- sapply(spectra, function(x)metaData(x)$spot)
+list(spots)
+species <- sapply(spectra, function(x)metaData(x)$sampleName)
+list(species)
+species <- factor(species)
+
+## detect peaks
+peaks <- detectPeaks(spectra, SNR=snrD, halfWindowSize=hwD)
+
+# prepare matrix to log species
+speciesE <- length(unique(species))
+tryE <- n
+# Approximate noise as median baseline intensity
+noiseE <- mean(unlist(lapply(spectra, function(x) median(intensity(x)))))
+signal <- mean(unlist(lapply(spectra, function(x) max(intensity(x)))))
+snr <- signal / noiseE
+peaksE <- sum(sapply(peaks, function(p) length(mass(p))))
+
+E <- matrix(c(speciesE, tryE, noiseE, signal, snr, peaksE), nrow=6, ncol=1)
+rownames(E) <- c("speciesE", "tryE", "noiseE", "signal", "SNR", "peaks")
+write.csv(E, file = "SummaryStatisticsBTS_250707Vp.csv")
+E
+
+# prepare matrix for saving
+peaks <- binPeaks(peaks)
+featureMatrix <- intensityMatrix(peaks, spectra)
+rownames(featureMatrix) <- paste(species)
+# save outputs
+saveRDS(featureMatrix, "FeatureMatrixBTS_250707Vp.rds")
+write.csv(featureMatrix, "FeatureMatrixBTS_250707Vp.csv", row.names = TRUE)
+
+## check results
+n <- length(spectra)
+n
+```
+
+## Run SNR loop
+```{r}
+tryE <-c(0)
+repeat{
+  tryE <- tryE + 1 
+  noise <- estimateNoise(spectra[[tryE]])
+#plot(spectra[[tryE]], xlim=c(2000, 12000), ylim=c(0, 0.002))
+#points(peaks[[tryE]], col="red", pch=4)
+##--generate matrix
+featureMatrix <- intensityMatrix(peaks, spectra)
+  rownames(featureMatrix) <- paste(species, spots)
+  nrow(featureMatrix)
+  ## calculate Signal
+  noise <- estimateNoise(spectra[[tryE]])
+  head(noise)
+speciesE <- rownames(featureMatrix)
+speciesE <- speciesE[tryE]
+  EaPeaks <- intensityMatrix(peaks[tryE])
+  richE <- ncol(EaPeaks)
+  sorted <- EaPeaks[order(EaPeaks, decreasing = TRUE)]
+  signal <- median((sorted[1:5]))
+  noiseE <- noise[1, 2]
+  SNRe <- (signal/noiseE)
+  ## name each data value
+  SNRall <- c(speciesE, tryE, noiseE, signal, SNRe, richE)
+  names(SNRall) <- c("speciesE", "tryE", "noiseE", "signal", "SNR", "peaks")
+  C = matrix(SNRall, nrow=6, ncol=1) 
+  E <- cbind(C, E)
+  if (tryE > (n-1)) {break}
+}
+plot(spectra[[tryE]], xlim=c(2000, 12000), ylim=c(0, 0.002))
+points(peaks[[tryE]], col="red", pch=4)
+```
+
+## Plot SNR vs peaks and export SNR
+```{r}
+F <- t(E[,1:n])
+F[is.na(F)] = 0
+F <- as.data.frame(F)
+F$tryE <- as.numeric(F$tryE)
+F$SNR <- as.numeric(F$SNR)
+F$peaks <- as.numeric(F$peaks)
+plot.default(F$SNR, F$peaks, xlab = "SNR", ylab = "Peaks")
+```
+
+## Subset and count noisey spectra
+```{r}
+Fnoisey <- F[ which(F$SNR < 20 & F$peaks < 15),]
+# pull out specta numbers and sort them
+noiseySpec <- c(Fnoisey$tryE)
+noiseySpec <- sort(noiseySpec)
+n <- length(noiseySpec)
+n
+```
+
+## Plot noisey spectra
+```{r}
+spectraN <- spectra[noiseySpec]
+peaksN <- peaks[noiseySpec]
+spectraN
+```
+
+## Subset quality spectra
+```{r}
+# input file
+spectraQ <- spectraRaw [-(noiseySpec)]
+length(spectraQ)
+saveRDS(spectraQ, "qualitySpectra_250707Vp.Rds")
+head(spectraQ)
+```
+
+## Remove extra files
+```{r}
+spectraQ <- readRDS("qualitySpectra_250707Vp.Rds")
+rm(spectraT)
+rm(spectraN)
+tail(spectraQ)
+```
+
+## Align quality spectra
+```{r}
+## preprocessing and alignment
+spectra <- smoothIntensity(spectraQ, method="SavitzkyGolay", halfWindowSize=hwSmth)
+spectra <- removeBaseline(spectra, method="SNIP",iterations=rmvbI)
+spectraT <- calibrateIntensity(spectra, method="TIC")
+spectra <- try(alignSpectra 
+               (spectraT, halfWindowSize=hwA, SNR=snrA, reference = rR, 
+                 tolerance=tolA, warpingMethod="lowess"), silent = FALSE)
+if ('try-error' %in% class(spectra)) next
+
+## collect metadata
+LB  <- length(spectra)
+metaData(spectra[[LB]])$sampleName
+spots <- sapply(spectra, function(x)metaData(x)$spot)
+species <- sapply(spectra, function(x)metaData(x)$sampleName)
+avgSpectra <-
+  averageMassSpectra((spectra), labels=paste0(species))
+
+## detect peaks
+try(peaks <- detectPeaks(avgSpectra, SNR=snrD, halfWindowSize=hwD), silent = FALSE)
+if ('try-error' %in% class(avgSpectra)) next
+
+## export peaks
+peaks <- binPeaks(peaks)
+spots <- sapply(avgSpectra, function(x)metaData(x)$spot)
+species <- sapply(avgSpectra, function(x)metaData(x)$sampleName)
+species <- factor(species)
+n <- length(avgSpectra) 
+featureMatrix <- intensityMatrix(peaks, avgSpectra)
+rownames(featureMatrix) <- paste(species)
+peaksNew <- intensityMatrix(peaks)
+rownames(peaksNew) <- paste(species)
+
+## write matrix
+FMtrnsp <- t(featureMatrix)
+nrow(FMtrnsp)
+
+## prepare similarity matrix
+x <- cor(FMtrnsp) #Pearson correlation
+rownames(x) <- paste(species)
+
+## calculate cosine similarity
+simCos <- coop::cosine(FMtrnsp) #Cosine similarity
+rownames(simCos) <- paste(species)
+
+## calculate diversity 
+N <- intensityMatrix(peaks)
+rownames(N) <- paste(species)
+N[N>0] <- 1
+N[is.na(N)] <- 0
+k <- distance((N), method = "jaccard") #Jaccard distance
+rownames(k) <- paste(species)
+Rich <- ncol(N)
+richE <- sum(N[1,])
+
+## replace underscores with periods (optional)
+#rownames(FMtrnsp) <- gsub("_", ".", rownames(FMtrnsp))
+write.csv(FMtrnsp, file = "FMtrnspQSpectra_250707Vp.csv")
+saveRDS(FMtrnsp, file = "FMtrnspQSpectra_250707Vp.rds" )
+## run pvclust
+pv <- pvclust(FMtrnsp,
+              method.hclust="ward.D2",
+              method.dist="euclidean", nboot=10000) #use 1000 for testing and 10,000 for decreasing error
+
+# fix labels inside the pvclust plot (optional)
+#pv$hclust$labels <- gsub("_", ".", pv$hclust$labels)
+
+# create a plot
+plot(pv, print.num=FALSE,
+     main = "Cluster dendrogram with AU/BP values (%)", 
+     cex = 0.8) 
+
+# highlight significant clusters (AU p-value ≥ 95%)
+pvrect(pv, alpha = 0.95, border = 2, lty = 2, lwd = 2)
+```
+
+## Archive the plot
+```{r}
+svg("Dendrogram_BTS_250707Vp.svg", width = 12, height = 8)
+# A colorblind-friendly library that includes some color sets
+library(viridis) 
+
+# Select different colors
+highlight_colors <- viridis(3, option = "viridis")
+
+# Assign colors to the plot variables
+col_au <- highlight_colors[1]      
+col_bp <- highlight_colors[2]  
+col_border <- highlight_colors[3]
+
+# Plot with colored AU/BP values
+plot(pv, print.num = TRUE, print.pv = TRUE,
+     col.pv = c(au = col_au, bp = col_bp, si = "gray40"),  
+     main = "Cluster dendrogram with AU/BP values (%)",
+     cex.pv = 0.65, # au and bp values font 
+     cex = 0.8, # isolate labels font
+     cex.main = 1.5,
+     cex.axis = 0.6)
+
+# Add colorblind-friendly cluster boxes
+pvrect(pv, alpha = 0.95, border = col_border, lty = 2, lwd = 1.2)
+
+# Legend
+legend("topright", legend = c("AU ≥ 95%","Approximately unbiased p-value (AU)", "Bootstrap probability (BP)"),
+       col = c(col_border, col_au, col_bp),
+       lty = c(1, NA, NA), lwd = c(2, NA, NA), pch = c(NA, 15, 15), bty = "n")
+dev.off()
+```
+
+## Export mzML
+```{r}
+exportMzMl(avgSpectra, path = "avgSpectra_250707Vp.mzML")
+length(avgSpectra)
+```
+
+## Create dataframe of SimCos Pairwise comparisons
+```{r}
+xySC <- t(combn(colnames(simCos), 2))
+xyS <- data.frame(xySC, dist=simCos[xySC])
+names(xyS)[3] <- "distS"
+xyS$sPair <- paste(xyS$X1,xyS$X2,sep="-")
+head(xyS)
+
+# initiate variables
+Km <- 0.2
+y0 <- 0
+
+# weigh simCos with Jaccard
+rownames(k) <- paste(species)
+colnames(k) <- paste(species)
+k2 <- 1 - k
+kW <- y0 + (k2/(Km+k2))
+
+# weigh matrix
+cosW <- (simCos + kW)/2
+
+# create dataframe of weighted pairwise comparisons
+xyW <- t(combn(colnames(cosW), 2))
+xyW <- data.frame(xyW, distCW=cosW[xySC])
+names(xyW)[3] <- "distWref"
+xyS <- data.frame(xyS, xyW[3]) 
+
+write.csv(xyS, file = "xyS_SicCosPair_BTS_250707Vp.csv")
+saveRDS(xyS, file = "xyS_SicCosPair_BTS_250707Vp.rds")
+head(xyS)
+```
+
+## Add dataframe of Jaccards
+```{r}
+xyJC <- t(combn(colnames(k2), 2))
+xyJ <- data.frame(xyJC, distJ=k2[xyJC])
+head(xyJ)
+
+## merge Jaccard and SimCos matrices
+xyJS <- data.frame(xyS,xyJ[3])
+head(xyJS)
+
+
+# predict simCos from Jaccard
+xyJS$cosPred <- y0 + (xyJS$distJ/(Km+xyJS$distJ))
+
+plot.default(xyJS$distJ, xyJS$distS, xlab = "Jaccard", ylab = "SimCos")
+write.csv(xyJ, file = "01xyJ_Jaccard_BTS_250707Vp.csv")
+saveRDS(xyJ, file = "01xyJ_Jaccard_BTS_250707Vp.rds")
+write.csv(xyJS, file = "01xyJS_SimcosJac_BTS_250707Vp.csv")
+saveRDS(xyJS, file = "01xyJS_SimcosJac_BTS_250707Vp.rds")
+```
+
+## Plot Jaccard vs. SimCos weighted
+```{r}
+plot.default(xyJS$distJ, xyJS$distWref,xlab = "Jaccard", ylab = "SimCosW")
+```
+
+## Histogram of similarity coefficients
+```{r}
+hist(xyJS$distWref,
+     col = rgb(0.2, 0.5, 0.8, 0.6),         
+     border = "white",                     
+     main = "Histogram of Within-Genus Similarity",
+     xlab = "Pairwase Similarity",
+     ylab = "Frequency",
+     cex.main = 1.2,
+     cex.lab = 1.0,
+     col.axis = "gray40")
+grid(col = "lightgray", lty = "dotted")
+#distribution (density) of xyRef$distWref 
+#lines(density(xyRef$distWref, na.rm = TRUE), col = "darkblue", lwd = 2)
+
+xyRef <- xyJS
+write.csv(xyRef,"01xyRef_250707Vp.csv")
+```
+
+## Reset variables
+```{r}
+y <- c(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+Dq <- matrix(y, nrow=23, ncol=1)
+rownames(Dq) <- c("hwSmth", "rmvbI", "hwAlgn", "snrAlgn", "tolAlgn", "hwDtct", "snrDtct", "peaks", "Cor12", "RichE", "K12", "Pass", "MaxRep", "fit16S", "out16S", "fitTry","fit16W", "out16W", "Km", "y0", "distJ", "distS", "distW")
+# reset counts
+try <- c(0)
+Pass <- c(0)
+M12 <- c(0)
+length(spectraQ)
+```
+
+## Align quality spectra to determine parameters that separate reference MTUs from unrelated isolates
+```{r warning = FALSE, message= FALSE}
+##align
+set.seed(123)
+repeat{
+  hwSmth <- 10*(sample(3:9, 1))
+  rmvbI <- 25*(sample(3:4, 1))
+  hwA <-  10*(sample(2:9, 1))
+  snrA <-  (sample(20:30, 1))/10
+  tolA <- (sample(20:30, 1))/1000
+  hwD <- 10*(sample(4:10, 1))
+  snrD <- (sample(40:99, 1))/10
+  ##align
+  spectra <- smoothIntensity(spectraQ, method="SavitzkyGolay", halfWindowSize=hwSmth)
+  spectra <- removeBaseline(spectra, method="SNIP",iterations=rmvbI)
+  spectraT <- calibrateIntensity(spectra, method="TIC")
+  spectra <- try(alignSpectra 
+                 (spectraT, halfWindowSize=hwA, SNR=snrA, reference = rR, 
+                   tolerance=tolA, warpingMethod="lowess"), silent = FALSE)
+  if ('try-error' %in% class(spectra)) next
+  ##---metadata
+  LB  <- length(spectra)
+  metaData(spectra[[LB]])$sampleName
+  spots <- sapply(spectra, function(x)metaData(x)$spot)
+  species <- sapply(spectra, function(x)metaData(x)$sampleName)
+  avgSpectra <-
+    averageMassSpectra((spectra), labels=paste0(species))
+  ## detectPeaks
+  try(peaks <- detectPeaks(avgSpectra, SNR=snrD, halfWindowSize=hwD), silent = FALSE)
+  if ('try-error' %in% class(avgSpectra)) next
+  ##--export peaks
+  peaks <- binPeaks(peaks)
+  spots <- sapply(avgSpectra, function(x)metaData(x)$spot)
+  species <- sapply(avgSpectra, function(x)metaData(x)$sampleName)
+  species <- factor(species)
+  n <- length(avgSpectra) 
+  featureMatrix <- intensityMatrix(peaks, avgSpectra)
+  rownames(featureMatrix) <- paste(species)
+  peaksNew <- intensityMatrix(peaks)
+  rownames(peaksNew) <- paste(species)
+  ##--write matrix
+  FMtrnsp <- t(featureMatrix)
+  nrow(FMtrnsp)
+  # calculate similarity matrix
+  x <- cor(FMtrnsp)
+  rownames(x) <- paste(species)
+  # calcualte cos simmilarity
+  simCos <- coop::cosine(FMtrnsp)
+  rownames(simCos) <- paste(species)
+  ## extract correlations within BTS and 
+  Cor12 <- simCos[1,2]
+  ## count pass
+  Pass <- Pass + 1
+  ## calculate Jaccard coefficients
+  N <- intensityMatrix(peaks)
+  rownames(N) <- paste(species)
+  N[N>0] <- 1
+  N[is.na(N)] <- 0
+  k <- distance((N), method = "jaccard")
+  Rich <- ncol(N)
+  richE <- sum(N[1,])
+  # calculate BTS match
+  K12 <- 1- k[1,2]
+# create Jaccard similarity
+rownames(k) <- paste(species)
+colnames(k) <- paste(species)
+k2 <- 1 - k
+# create dataframe of simCos pairwise comparisons
+  xySC <- t(combn(colnames(simCos), 2))
+  xyS <- data.frame(xySC, dist=simCos[xySC])
+  names(xyS)[3] <- "distS"
+  xyS$sPair <- paste(xyS$X1,xyS$X2,sep="-")
+#  head(xyS)
+  xyJC <- t(combn(colnames(k2), 2))
+  xyJ <- data.frame(xyJC, distJ=k2[xyJC])
+#  head(xyJ)
+  ## merge jaccard and simCos
+  xyJS <- data.frame(xyS,xyJ[3])
+# calculate Yo
+#y0 <- xyJS[ which(xyJS$distJ < 0.01),]
+# hist(y0$distS)
+#y0 <- exp(mean(log(y0$distS)))
+y0 <- 0
+Km <- 0.2
+# plot predicted simCos
+xyJS$cosPred <- y0 + (xyJS$distJ/(Km+xyJS$distJ))
+# plot.default(xyJS$distJ, xyJS$distS, xlab = "Jaccard", ylab = "SimCos")
+# plot.default(xyJS$distS, xyJS$cosPred, xlab = "Jaccard", ylab = "SimCos")
+# predict matrix
+kW <- y0 + (k2/(Km+k2))
+# weigh matrix
+cosW <- (simCos + kW)/2
+# create dataframe of weighted pairwise comparisons
+  xyW <- t(combn(colnames(cosW), 2))
+  xyW <- data.frame(xyW, distCW=cosW[xySC])
+  names(xyW)[3] <- "distWy"
+xyS <- data.frame(xyJS, xyW[3]) 
+# merge reference and simCos
+mRM <- merge(xyRef, xyS, by, by.x="sPair", by.y="sPair", sort = TRUE)
+# calculate mass spec similarity within putative MTUs
+mRMref <- mRM[ which(mRM$distWref > 0.7),]
+distJ <- mean(mRMref$distJ.y)
+fit16W <- min(mRMref$distWy)
+distS <- mean(mRMref$distS.y)
+distW <- mean(mRMref$distWy)
+# calculate mass spec similarity between phyla
+mRMp <- mRM[ which(mRM$distWref < 0.4),]
+outJ <- mean(mRMp$distS.y) 
+outW <- mean(mRMp$distWy)
+fit16S <- "NA"
+fitTry <- distW - outW
+  ## name each data value
+  SNRalgn <- c(hwSmth, rmvbI, hwA, snrA, tolA, hwD, snrD, Rich, Cor12, richE, K12, Pass, M12, fit16S, outJ, fitTry, fit16W, outJ, Km, y0, distJ, distS, distW)
+  names(SNRalgn) <- c("hwSmth", "rmvbI", "hwAlgn", "snrAlgn", "tolAlgn", "hwDtct", "snrDtct", "peaks", "Cor12", "RichE", "K12", "Pass", "MaxRep", "fit16S", "out16S", "fitTry", "fit16W", "out16W", "Km", "y0", "distJ", "distS", "distW")
+  B = matrix(SNRalgn, nrow=23, ncol=1) 
+  Dq <- cbind(B, Dq)
+  M12 <- max(Dq[23,])
+saveRDS(Dq, "Dq_alignedQSpectra_250707Vp.rds")
+    # set lower pass number for markdown
+  if (Pass > 1000) {break}
+}# end of align loop
+write.csv(as.matrix(k), "k_250707Vp.csv")
+write.csv(as.matrix(t(Dq)), "Dq(trnsp)_AlignedQSpectra_250707Vp.csv")
+DFq <- as.data.frame(t(Dq))
+plot.default(DFq$Pass, DFq$MaxRep, xlab = "Try", ylab = "distW")
+```
+
+## Import alignment parameters from larger run and plot jaccard within BTS versus peaks
+```{r}
+DFq <- readRDS("Dq_AlignedQSpectra_250707Vp.rds")
+DFq <- as.data.frame(t(DFq))
+DFq <- DFq[ which(DFq$K12 > 0.1),]
+DFq <- DFq[ which(DFq$distJ > 0.1),]
+DFq <- DFq[ which(DFq$peaks > 100),]
+
+plot.default(DFq$peaks, DFq$distJ, xlab = "Number of Peaks", ylab = "Shared Peaks")
+```
+
+## Select best fit
+```{r}
+plot(pv, print.num=TRUE)
+DFj <- DFq[ which(DFq$distW > 0.7),]
+plot.default(DFj$distW, DFj$fitTry, xlab = "Similarity within Genera", ylab = "Difference between Genera")
+```
+
+## Select best fit 2
+```{r}
+plot(pv, print.num=TRUE)
+plot.default(DFj$peaks, DFj$fitTry, xlab = "Peaks", ylab = "Difference between Genera")
+```
+
+## Select best fit
+```{r}
+DFj <- DFj[ which(DFj$peaks > 80),]
+cat ("Done!\n")
+```
+
+## Select best fit
+```{r}
+#DF <- DFq[order(-DFq$fitTry, -DFq$peaks),]
+dim(DF)
+hwSmth <- DF$hwSmth[1]
+rmvbI <- DF$rmvbI[1]
+hwA <-  DF$hwA[1]
+snrA <-  DF$snrA[1]
+tolA <- DF$tolA[1]
+hwD <- DF$hwD[1]
+snrD <- DF$snrD[1]
+hwSmth
+rmvbI
+hwA
+snrA
+tolA
+hwD
+snrD
+```
+
+## Find BTS
+```{r}
+head(spectraQ)
+```
+
+## Remove BTS
+```{r}
+BTS <- c(1:2,3:4)
+spectraJ <- spectraQ [-(BTS)]
+length(spectraJ)
+```
+
+## Align quality spectra without BTS using optimized parameters
+```{r}
+Pass <- 0
+d <- 0
+repeat{
+d <-  d + 1
+hwSmth <- DF$hwSmth[d]
+rmvbI <- DF$rmvbI[d]
+hwA <-  DF$hwA[d]
+snrA <-  DF$snrA[d]
+tolA <- DF$tolA[d]
+hwD <- DF$hwD[d]
+snrD <- DF$snrD[d]
+spectra <- smoothIntensity(spectraJ, method="SavitzkyGolay", halfWindowSize=hwSmth)
+spectra <- removeBaseline(spectra, method="SNIP",iterations=rmvbI)
+spectraT <- calibrateIntensity(spectra, method="TIC")
+spectra <- try(alignSpectra 
+               (spectraT, halfWindowSize=hwA, SNR=snrA, reference = rR, 
+                 tolerance=tolA, warpingMethod="lowess"), silent = FALSE)
+if ('try-error' %in% class(spectra)) next
+##---metadata
+LB  <- length(spectra)
+metaData(spectra[[LB]])$sampleName
+spots <- sapply(spectra, function(x)metaData(x)$spot)
+species <- sapply(spectra, function(x)metaData(x)$sampleName)
+avgSpectra <-
+  averageMassSpectra((spectra), labels=paste0(species))
+## detectPeaks
+try(peaks <- detectPeaks(avgSpectra, SNR=snrD, halfWindowSize=hwD), silent = FALSE)
+if ('try-error' %in% class(avgSpectra)) next
+##--export peaks
+peaks <- binPeaks(peaks)
+# save peaks
+Pass <- Pass + 1
+  if (Pass > 1) {break}
+}# end of align loop
+#
+spots <- sapply(avgSpectra, function(x)metaData(x)$spot)
+species <- sapply(avgSpectra, function(x)metaData(x)$sampleName)
+species <- factor(species)
+n <- length(avgSpectra) 
+featureMatrix <- intensityMatrix(peaks, avgSpectra)
+write.csv(featureMatrix, file = "featureMatrix_qSpectra_noBTS_250707Vp.csv")
+saveRDS(featureMatrix, file = "featureMatrix_qSpectra_noBTS_250707Vp.rds") 
+rownames(featureMatrix) <- paste(species)
+peaksNew <- intensityMatrix(peaks)
+rownames(peaksNew) <- paste(species)
+##--write matrix
+FMtrnsp <- t(featureMatrix)
+nrow(FMtrnsp)
+# calculate similarity matrix
+x <- cor(FMtrnsp)
+rownames(x) <- paste(species)
+# calcualte cos simmilarity
+simCos <- coop::cosine(FMtrnsp)
+rownames(simCos) <- paste(species)
+## calculate Jaccard coefficients
+N <- intensityMatrix(peaks)
+rownames(N) <- paste(species)
+N[N>0] <- 1
+N[is.na(N)] <- 0
+k <- distance((N), method = "jaccard")
+rownames(k) <- paste(species)
+Rich <- ncol(N)
+richE <- sum(N[1,])
+# replace underscores with periods in row names
+rownames(FMtrnsp) <- gsub("_", ".", rownames(FMtrnsp))
+write.csv(FMtrnsp, file = "FMtrnsp_QSpectra_noBTS_250707.csv")
+saveRDS(FMtrnsp, file = "FMtrnsp_QSpectra_noBTS_250707.rds")
+#run pvclust
+pv <- pvclust(FMtrnsp,
+              method.hclust="ward.D2",
+              method.dist="euclidean", nboot=10000)
+# fix labels inside the pvclust plot
+pv$hclust$labels <- gsub("_", ".", pv$hclust$labels)
+# create a plot
+plot(pv, print.num=TRUE,
+     main = "Cluster dendrogram with AU/BP values (%)", 
+     cex = 0.8)
+```
+
+## Archive the plot
+```{r}
+svg("Dendrogram_qSpectra_noBTS.svg", width = 14, height = 8)
+# A colorblind-friendly library that includes some color sets
+library(viridis) 
+
+# Select different colors
+highlight_colors <- viridis(3, option = "viridis")
+
+# Assign colors to the plot variables
+col_au <- highlight_colors[1]      
+col_bp <- highlight_colors[2]  
+col_border <- highlight_colors[3]
+
+# Plot with colored AU/BP values
+plot(pv, print.num = TRUE, print.pv = TRUE,
+     col.pv = c(au = col_au, bp = col_bp, si = "gray40"),  
+     main = "Cluster dendrogram with AU/BP values (%)",
+     cex.pv = 0.65, # au and bp values font 
+     cex = 0.8, # isolate labels font
+     cex.main = 1.5,
+     cex.axis = 0.6)
+
+# Add colorblind-friendly cluster boxes
+pvrect(pv, alpha = 0.95, border = col_border, lty = 2, lwd = 1.2)
+
+# Legend
+legend("topright", legend = c("AU ≥ 95%","Approximately unbiased p-value (AU)", "Bootstrap probability (BP)"),
+       col = c(col_border, col_au, col_bp),
+       lty = c(1, NA, NA), lwd = c(2, NA, NA), pch = c(NA, 15, 15), bty = "n")
+dev.off()
+```
+
+## Archive plot
+```{r}
+#svg(file = file.path(params$results_dir, "2500509Vp_Dendrogram.svg"), width = 11, height = 8.5)
+#plot(pv, print.num=TRUE)
+#dev.off()
+```
+
+## Plot an average 
+```{r}
+ plot(avgSpectra[[4]], xlim=c(2000, 12000), ylim=c(0, 0.002))
+ points(peaks[[4]], col="red", pch=4)
+```
+
+## Create dataframe of SimCos
+```{r}
+xySC <- t(combn(colnames(simCos), 2))
+xyS <- data.frame(xySC, dist=simCos[xySC])
+names(xyS)[3] <- "distS"
+xyS$sPair <- paste(xyS$X1,xyS$X2,sep="-")
+head(xyS)
+#
+Km <- 0.2
+# weigh simCos with Jaccard
+rownames(k) <- paste(species)
+colnames(k) <- paste(species)
+k2 <- 1 - k
+kW <- y0 + (k2/(Km+k2))
+# weigh matrix
+cosW <- (simCos + kW)/2
+# create dataframe of weighted pairwise comparisons
+xyW <- t(combn(colnames(cosW), 2))
+xyW <- data.frame(xyW, distCW=cosW[xySC])
+names(xyW)[3] <- "distW"
+xyS <- data.frame(xyS, xyW[3]) 
+wrire.csv (xyS, file = "xyS_qSpectra_noBTS_250707.csv")
+saveRDS (xyS, file = "xyS_qSpectra_noBTS_250707.rds")
+head(xyS)
+```
+
+## Add dataframe of Jaccards
+```{r}
+xyJC <- t(combn(colnames(k2), 2))
+xyJ <- data.frame(xyJC, distJ=k2[xyJC])
+head(xyJ)
+## merge jaccard and simCos
+xyJS <- data.frame(xyS,xyJ[3])
+wrire.csv (xyJS, file = "xyJS_qSpectra_noBTS_250707.csv")
+saveRDS (xyJS, file = "xyJS_qSpectra_noBTS_250707.rds")
+head(xyJS)
+# predict simCos from Jaccard
+xyJS$cosPred <- y0 + (xyJS$distJ/(Km+xyJS$distJ))
+
+plot.default(xyJS$distJ, xyJS$distS, xlab = "Jaccard", ylab = "SimCos")
+```
+
+## Plot weighted
+```{r}
+plot.default(xyJS$distJ, xyJS$distW, xlab = "Jaccard", ylab = "SimCosW")
+```
+
+## Merge simCosW and ANI
+```{r}
+ANIident <- read.table(file.path(params$data_dir, "ANI_VparaOysters.csv"), sep=",", header = TRUE, check.names = TRUE)
+#xy <- t(combn(colnames(ANIident), 2))
+#xyA <- data.frame(xy, dist=AAident[xy])
+ANIident$ANIpair <- paste(ANIident$Label.1,ANIident$Label.2,sep="-")
+#names(xyR)[3] <- "distR"
+tail(ANIident)
+```
+
+```{r}
+mRM <- merge(ANIident, xyJS, by, by.x="ANIpair", by.y="sPair", sort = TRUE)
+head(mRM)
+```
+
+```{r}
+write.csv(as.matrix(mRM),"mRMani250707Vp.csv")
+
+plot.default(mRM$distJ, mRM$ANI,xlab = "distJ", ylab = "Average Nucleotide Identity")
+```
+
+## histogram of similarities
+```{r}
+hist(xyJS$distW,                   
+     main = "Histogram of Within-Genus Similarity",
+     xlab = "xyjS$distWref",
+     ylab = "Frequency")
+```
+
+## Plot SimSos
+```{r}
+pANI <- plot.default( mRM$ANI, mRM$distW, xlab = "Average Nucleotide Identity", ylab = "MALDI-TOF similarity")
+                      
+pANI
+```
+
+## Archive plot
+```{r}
+svg("250707_ANIvsDistW.svg", 
+    width = 11, height = 8.5)
+
+plot.default(mRM$ANI, mRM$distW, 
+                      xlab = "Average Nucleotide Identity", 
+                      ylab = "MALDI-TOF similarity",
+             pch = 19,
+             col = rgb(0.2, 0.4, 0.6, 0.6),
+             cex = 1.0,
+             cex.lab = 1.2,
+             #cex.main = 1.4,
+             #main = "Resolution of MALDI-TOF MS compared to WGS",
+             col.axis = "gray30")
+
+grid(col = "lightgray", lty = "dotted")
+
+dev.off()
+```
+
+## SimCosW and AAI
+```{r}
+AAident <- read.table(file.path(params$data_dir, "AAI_VparaOysters.csv"), sep=",", header = TRUE, check.names = TRUE)
+ #xy <- t(combn(colnames(AAident), 2))
+ #xyA <- data.frame(xy, dist=AAident[xy])
+ AAident$AApair <- paste(AAident$Label.1,AAident$Label.2,sep=",")
+ #names(xyR)[3] <- "distR"
+ tail(AAident)
+```
+
+## Merge SimCos and AAI
+```{r}
+xyJS$sPair <- apply(xyJS[, c("X1", "X2")], 1, function(x) paste(sort(x), collapse = ","))
+mRM2 <- merge(AAident, xyJS, by.x = "AApair", by.y = "sPair", sort = TRUE)
+
+write.csv(as.matrix(mRM2),"mRMaai250509Vp.csv")
+head(mRM2)
+```
+
+## Plot distJ vs. AAI
+```{r}
+plot.default(mRM2$distJ, mRM2$AAI, xlab = "distJ", ylab = "Amino acid identity")
+```
+
+## Plot AAI vs. distW 
+```{r}
+ plot.default(mRM2$AAI, mRM2$distW, xlab = "Amino acid similarity", ylab = "MALDI-TOF similarity")
+```
+
+## Archive plot
+```{r}
+svg("250707_AAIvsDistW.svg",width = 11, height = 8.5)
+
+plot.default( mRM2$AAI, mRM2$distW, 
+      xlab = "Amino acid similarity", 
+      ylab = "MALDI-TOF similarity",
+      pch = 19,
+      col = rgb(0.2, 0.4, 0.6, 0.6),
+      cex = 1.0,
+      cex.lab = 1.2,
+      #cex.main = 1.4,
+      #main = "Resolution of MALDI-TOF MS compared to AAI",
+      col.axis = "gray30")
+
+grid(col = "lightgray", lty = "dotted")
+
+dev.off()
+```
+
+## Cluster isolates into MTUs based on 0.75 similarity
+```{r}
+disCos <- 1-cosW
+hc <- hclust(as.dist(disCos), method="ward.D2") 
+mycut <- cutree(hc, h=0.25)
+xCut <- as.matrix(mycut)
+colnames(xCut) <- paste("MTU")
+xCut <- as.matrix(mycut)
+colnames(xCut) <- paste("MTU")
+head(xCut)
+```
+
+## Calculate SNR for avgSpectra
+```{r}
+spots <- sapply(avgSpectra, function(x)metaData(x)$spot)
+species <- sapply(avgSpectra, function(x)metaData(x)$sampleName)
+species <- factor(species)
+# reset matrix
+x <- c(0.1:0.6)
+E <- matrix(x, nrow=6, ncol=1)
+rownames(E) <- c("speciesE", "tryE", "noiseE", "signal", "SNR", "peaks")
+## reset counter
+tryE <- c(0)
+n <- length(avgSpectra)
+n
+```
+
+## Run SNR loop on avgSpectra
+```{r}
+repeat{
+  tryE <- tryE + 1 
+  noise <- estimateNoise(avgSpectra[[tryE]])
+ # plot(avgSpectra[[tryE]], xlim=c(2000, 12000), ylim=c(0, 0.002))
+ # points(peaks[[tryE]], col="red", pch=4)
+##--generate matrix
+featureMatrix <- intensityMatrix(peaks, avgSpectra)
+  rownames(featureMatrix) <- paste(species, spots)
+  nrow(featureMatrix)
+  ## calculate Signal
+  noise <- estimateNoise(avgSpectra[[tryE]])
+  head(noise)
+speciesE <- rownames(featureMatrix)
+speciesE <- speciesE[tryE]
+  EaPeaks <- intensityMatrix(peaks[tryE])
+  richE <- ncol(EaPeaks)
+  sorted <- EaPeaks[order(EaPeaks, decreasing = TRUE)]
+  signal <- median((sorted[1:10]))
+  noiseE <- noise[1, 2]
+  SNRe <- (signal/noiseE)
+  ## name each data value
+  SNRall <- c(speciesE, tryE, noiseE, signal, SNRe, richE)
+  names(SNRall) <- c("speciesE", "tryE", "noiseE", "signal", "SNR", "peaks")
+  C = matrix(SNRall, nrow=6, ncol=1) 
+  E <- cbind(C, E)
+ # plot.default(E[1,], E[2,], xlab = "Try", ylab = "Duplicate")
+  if (tryE > (n-1)) {break}} 
+ plot(avgSpectra[[tryE]], xlim=c(2000, 12000), ylim=c(0, 0.002))
+ points(peaks[[tryE]], col="red", pch=4)
+```
+
+## Sort SNR
+```{r}
+F <- t(E[,1:n])
+F[is.na(F)] = 0
+F <- as.data.frame(F)
+F$tryE <- as.numeric(F$tryE)
+F$noiseE <- as.numeric(F$noiseE)
+F$signal<- as.numeric(F$signal)
+F$SNR <- as.numeric(F$SNR)
+F$peaks <- as.numeric(F$peaks)
+F <- F[order(F$tryE),]
+row.names(F) <- F$tryE
+head(F)
+```
+
+## Plot avg SNR
+```{r}
+plot.default(F$SNR, F$peaks, xlab = "SNR")
+```
+
+## Merge SNR and MTUs
+```{r}
+Fnoisey <- F[ which(F$SNR < 1 & F$peaks < 1),]
+# pull out specta numbers and sort them
+noiseySpec <- c(Fnoisey$tryE)
+noiseySpec <- sort(noiseySpec)
+n <- length(noiseySpec)
+n
+```
+
+## Create FMsort matrix
+```{r}
+xCut <- as.matrix(mycut)
+colnames(xCut) <- paste("MTU")
+# merge SNR and MTU
+FM <- as.matrix(F[,2:6])
+row.names(FM) <- row.names(xCut)
+FM <- cbind(FM, xCut)
+dim(FM)
+#
+FMsort <- FM[ order(row.names(FM)), ]
+write.csv(as.matrix(FMsort), file.path(params$results_dir, "FMsort_250707Vp.csv"))
+getwd()
+head(FMsort)
+```
+
+## Import Bruker scores and IDs
+```{r}
+brukerID <- read.table(file.path(params$results_dir, "FMsort_250707Vp.csv"), sep=",", header = TRUE, check.names = TRUE, row.names = 1)
+SNRbruker <- cbind(FMsort, brukerID)
+# add number of reps for each species
+fact = interaction(SNRbruker[, (c("MTU"))])
+SNRbruker$count = table(fact)[fact]
+head(SNRbruker)
+write.csv(as.matrix(SNRbruker), "snrBruker_250707Vp.csv")
+```
+
+## Plot SNR vs BrukerScore
+```{r}
+plot.default(SNRbruker$SNR, SNRbruker$BrukerScore, xlab = "SNR", ylab = "BrukerScore")
+```
+
+## Table the number of MTUs
+```{r}
+mtu <- with(SNRbruker, table(MTU))
+mtu <- as.data.frame(mtu[-c(1)])
+mtu <- mtu$Freq
+length(mtu)
+head(mtu)
+```
+
+## Run rarefaction analysis
+```{r}
+out <- iNEXT(mtu, q=0, datatype="abundance")
+# plot collectors curve
+m <- ggiNEXT(out, type=1)
+m
+write.csv(as.list(m$data), "mData_250707Vp.csv")
+```
+
+## Plot coverage
+```{r}
+c <- ggiNEXT(out, type=2)
+c
+write.csv(as.list(c$data), "cData_250707Vp.csv")
+```
+
+## Identify replicated species
+```{r}
+MTUboth <- SNRbruker
+# add number of reps for each species
+fact = interaction(MTUboth[, (c("MTU"))])
+MTUboth$specProb = table(fact)[fact]
+# remove singletons
+mtuID <- MTUboth[ which(MTUboth$specProb > 1),]
+n <- nrow(mtuID)
+n
+mtuSpec <- c(mtuID$tryE)
+mtuSpec <- sort(mtuSpec)
+n <- length(mtuSpec)
+n
+head(mtuSpec)
+```
+
+## Select replicated
+```{r}
+spectraK <- avgSpectra[(mtuSpec)]
+saveRDS(spectraK, "spectra_250707Vp_k.rds")
+length(spectraK)
+head(spectraK)
+```
+
+## Align replicated
+```{r}
+spectra <- smoothIntensity(spectraK, method="SavitzkyGolay", halfWindowSize=hwSmth)
+spectra <- removeBaseline(spectra,method="SNIP",iterations=rmvbI)
+spectraT <- calibrateIntensity(spectra, method="TIC")
+spectra <- alignSpectra (spectraT, halfWindowSize=hwA, SNR=snrA, reference = rR, tolerance=tolA, warpingMethod="lowess")
+##---metadata
+  LB  <- length(spectra)
+  metaData(spectra[[LB]])$sampleName
+  spots <- sapply(spectra, function(x)metaData(x)$spot)
+  species <- sapply(spectra, function(x)metaData(x)$sampleName)
+  avgSpectra <-
+    averageMassSpectra((spectra), labels=paste0(species))
+## detectPeaks
+peaks <- detectPeaks(avgSpectra, SNR=snrD, halfWindowSize=hwD)
+peaks <- binPeaks(peaks)
+spots <- sapply(avgSpectra, function(x)metaData(x)$spot)
+species <- sapply(avgSpectra, function(x)metaData(x)$sampleName)
+species <- factor(species)
+plot(avgSpectra[[1]], xlim=c(2000, 12000), ylim=c(0, 0.002))
+points(peaks[[1]], col="red", pch=4)
+featureMatrix <- intensityMatrix(peaks, avgSpectra)
+rownames(featureMatrix) <- paste(species)
+FMsort16 <- (featureMatrix[ order(row.names(featureMatrix)), ])
+```
+
+## Build tree (replicated)
+```{r}
+FMsort <- (featureMatrix[ order(row.names(featureMatrix)), ])
+FMtrnsp <- t(FMsort)
+# replace underscores with periods in row names
+rownames(FMtrnsp) <- gsub("_", ".", rownames(FMtrnsp))
+#run pvclust
+pv <- pvclust(FMtrnsp,
+              method.hclust="ward.D2",
+              method.dist="euclidean", nboot=1000)
+# fix labels inside the pvclust plot
+pv$hclust$labels <- gsub("_", ".", pv$hclust$labels)
+# create a plot
+plot(pv, print.num=FALSE,
+     main = "Cluster dendrogram with p-values (%)", 
+     cex = 0.8)
+```
+
+## Archive plot
+```{r}
+svg ("250707_DendrogramReplicates.svg",width = 11, height = 8.5)
+plot(pv, print.num=TRUE, main = "Cluster dendrogram with AU/BP values (%)", cex = 0.8)
+dev.off()
+```
+
+## Evaulate FM with machine learning
+```{r}
+mtuFM <- as.data.frame(mtuID$MTU)
+colnames(mtuFM) <- c("species")
+mtuFM <- cbind(mtuFM, FMsort16)
+mtuFM$species <- as.factor(mtuFM$species)
+# Rweka machne
+m <- J48(species ~ ., data = mtuFM)
+t <- table(predict(m), mtuFM$species)
+Q <- summary(m)
+head(Q$details)
+qD <- as.data.frame(t(Q$details))
+FM <- as.data.frame(FMsort16)
+z <- (predict(m, newdata = FM, type = 'probability'))
+z
+```
+
+## Export summary of machine learning
+```{r}
+write.csv(as.matrix(Q), "Q_250707Vp.csv")
+write.csv(as.matrix(z), "Z_250707Vp.csv")
+```
+## end of rmd
