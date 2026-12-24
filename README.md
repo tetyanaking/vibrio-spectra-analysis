@@ -24,7 +24,7 @@ Scripts in this repository were written by Tetyana King and Michael G. LaMontagn
    gene presence/absence data. Independent of the spectra workflow;
    included so the published figures are reproducible.
 
-Both scripts take `data_dir` and `results_dir` as YAML parameters
+Scripts take `data_dir` and `results_dir` as YAML parameters
 (defaults `../data` and `../results`).
 
 ## Data
@@ -39,7 +39,7 @@ Input files are not included in this repository. Place the following in `data/`:
 - `AAI_VparaOysters.csv`: pairwise average amino acid identity (AAI) between genomes, as columns Label.1, Label.2, AAI (script 1)
 - `gene_presence_absence.csv`: gene presence/absence matrix, genes in rows and isolates in columns from column 15 onward, where a non-empty cell means the gene is present (script 3)
 
-Scripts in this repository were written by Tetyana King and Michael G. LaMontagne.
+Isolate labels in the ANI and AAI files must match the sample names in the spectra metadata, otherwise the merge returns no rows.
 
 ## MTU definition
 
