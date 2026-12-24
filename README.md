@@ -3,12 +3,11 @@
 R Markdown scripts for the analysis of MALDI-TOF mass spectra of
 *Vibrio parahaemolyticus* isolated from oysters, as used in:
 
-> King T et al. (2026). Resolution of MALDI-TOF MS compared to whole
-> genome sequencing for the identification of *Vibrio parahaemolyticus*
+> King T, Pedrueza M, Rahman M, Oh B, LaMontagne MG (2026). Resolution of MALDI-TOF MS compared to > whole genome sequencing for the identification of *Vibrio parahaemolyticus*
 > strains isolated from oysters. *Archives of Microbiology*.
 > https://doi.org/10.1007/s00203-026-05142-8
 
-Authors: Tetyana King and Michael G. LaMontagne
+Scripts in this repository were written by Tetyana King and Michael G. LaMontagne.
 
 ## Scripts
 
@@ -33,9 +32,14 @@ Both scripts take `data_dir` and `results_dir` as YAML parameters
 - Spectra and custom MSP library: https://zenodo.org/records/17188941
 - Genomes: NCBI BioProjects PRJNA1504415 and PRJNA1313351
 
-Input files are not included in this repository. Place in `data/`:
-the `brukerflex/` spectra directory, `ANI_VparaOysters.csv`,
-`AAI_VparaOysters.csv`, and `gene_presence_absence.csv` (script 3).
+Input files are not included in this repository. Place the following in `data/`:
+
+- `brukerflex/`: spectra directory of raw MALDI-TOF spectra in Bruker flex format, one subdirectory per spot (scripts 1 and 2)
+- `ANI_VparaOysters.csv`: pairwise average nucleotide identity (ANI) between genomes, as columns Label.1, Label.2, ANI (script 1)
+- `AAI_VparaOysters.csv`: pairwise average amino acid identity (AAI) between genomes, as columns Label.1, Label.2, AAI (script 1)
+- `gene_presence_absence.csv`: gene presence/absence matrix, genes in rows and isolates in columns from column 15 onward, where a non-empty cell means the gene is present (script 3)
+
+Scripts in this repository were written by Tetyana King and Michael G. LaMontagne.
 
 ## MTU definition
 
