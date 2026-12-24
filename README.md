@@ -3,7 +3,7 @@
 R Markdown scripts for the analysis of MALDI-TOF mass spectra of
 *Vibrio parahaemolyticus* isolated from oysters, as used in:
 
-> King T, Pedrueza M, Rahman M, Oh B, LaMontagne MG (2026). Resolution of MALDI-TOF MS compared to > whole genome sequencing for the identification of *Vibrio parahaemolyticus*
+> King T, Pedrueza M, Rahman M, Oh B, LaMontagne MG (2026). Resolution of MALDI-TOF MS compared to whole genome sequencing for the identification of *Vibrio parahaemolyticus*
 > strains isolated from oysters. *Archives of Microbiology*.
 > https://doi.org/10.1007/s00203-026-05142-8
 
